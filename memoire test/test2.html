@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>3D Pop-up AR Layers - Retro RPG Edition</title>
+    <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+    <script src="https://docs.opencv.org/4.10.0/opencv.js" type="text/javascript"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        html, body { 
+            margin: 0; padding: 0; width: 100%; height: 100%; 
+            overflow: hidden; background: #000; 
+            /* Apply retro font globally */
+            font-family: 'VT323', monospace; 
+        }
+        #container { 
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; 
+            display: flex; align-items: center; justify-content: center; 
+        }
+        canvas { position: absolute; }
+        
+        /* 8-bit style Status Text */
+        #status { 
+            position: fixed; top: 20px; left: 0; width: 100%; text-align: center; 
+            color: #39ff14; /* Neon green */
+            z-index: 10; font-size: 2rem; letter-spacing: 2px; text-transform: uppercase;
+            /* Hard pixel shadow to look like a retro outline */
+            text-shadow: 2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000; 
+            pointer-events: none;
+        }
+
+        /* --- NEW: Retro Timer UI --- */
+        #timer {
+            position: fixed; top: 20px; right: 20px; 
+            color: #ff0044; /* Neon red for urgency */
+            z-index: 10; font-size: 3rem; letter-spacing: 2px;
+            text-shadow: 2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000;
+            display: none; /* Hidden by default until choices appear */
+        }
+        
+        /* Fast blink animation for when time is almost up */
+        .urgent { animation: fast-blink 0.3s infinite; }
+        @keyframes fast-blink {
+            0%, 100% { opacity: 1; color: #ff0044; }
+            50% { opacity: 0.2; color: #ffffff; }
+        }
+
+        #canvasThree { pointer-events: none; }
+
+        /* Classic JRPG Dialogue Box */
+        #dialogue-ui { 
+            position: fixed; bottom: 5%; left: 5%; width: 90%; max-width: 800px; 
+            margin: 0 auto; right: 0; z-index: 100; pointer-events: auto; display: none; 
+            
+            /* The RPG UI Look */
+            background: rgba(0, 0, 100, 0.85); /* Deep retro blue */
+            border: 4px solid #ffffff;
+            border-radius: 4px;
+            padding: 20px;
+            box-shadow: 0 0 0 4px #000, inset 0 0 0 2px #000; /* Double border effect */
+        }
+
+        #back-arrow { 
+            color: #ffeb3b; font-size: 2rem; cursor: pointer; display: inline-block; 
+            margin-bottom: 5px; text-shadow: 2px 2px 0 #000; background: none; 
+            border: none; padding: 0; font-family: 'VT323', monospace;
+        }
+        #back-arrow:hover { color: #ffffff; transform: scale(1.1); }
+
+        #dialogue-text { 
+            color: #ffffff; font-size: 1.8rem; margin-bottom: 20px; 
+            text-shadow: 2px 2px 0 #000; margin-left: 5px; line-height: 1.2; 
+            letter-spacing: 1px;
+        }
+
+        .read-more { 
+            color: #ffeb3b; text-decoration: none; cursor: pointer; 
+            font-size: 1.5rem; margin-left: 10px; 
+            animation: blink 1s infinite;
+        }
+
+        /* Arcade Style Buttons */
+        .options-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+        
+        .dialogue-btn { 
+            background: #000000; 
+            border: 2px solid #ffffff; 
+            color: #ffffff; 
+            padding: 12px 20px; 
+            font-size: 1.5rem; 
+            font-family: 'VT323', monospace;
+            text-transform: uppercase;
+            cursor: pointer; text-align: center; 
+            transition: all 0.1s ease-in-out; 
+            box-shadow: 4px 4px 0 #000; /* Chunky shadow */
+            position: relative;
+        }
+        
+        /* Video game hover/select state */
+        .dialogue-btn:hover { 
+            background: #ffffff; color: #000000; 
+            border-color: #000000;
+            transform: translate(-2px, -2px);
+            box-shadow: 6px 6px 0 #000;
+        }
+
+        .dialogue-btn:active {
+            transform: translate(2px, 2px);
+            box-shadow: 0px 0px 0 #000;
+        }
+
+        /* Blinking cursor effect for classic gaming feel */
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0; }
+        }
+
+        @media (max-width: 500px) { 
+            .options-grid { grid-template-columns: 1fr; } 
+            #dialogue-ui { bottom: 2%; width: 85%; padding: 15px; }
+            #dialogue-text { font-size: 1.5rem; }
+            .dialogue-btn { font-size: 1.3rem; }
+            #timer { font-size: 2rem; }
+        }
+    </style>
+</head>
+<body>
+    <div id="status">Starting Camera...</div>
+    <div id="timer">00:15</div> <div id="container">
+        <video id="videoInput" autoplay playsinline muted style="display:none"></video>
+        <canvas id="canvasOutput"></canvas>
+        <canvas id="canvasThree"></canvas>
+    </div>
+
+    <div id="dialogue-ui">
+        <button id="back-arrow" title="Go back">◄ BACK</button>
+        <div id="dialogue-text"></div>
+        <div class="options-grid" id="options-grid"></div>
+    </div>
+
+    <script>
+        const video = document.getElementById("videoInput");
+        const status = document.getElementById("status");
+        const timerElement = document.getElementById("timer");
+        const canvasOutput = document.getElementById("canvasOutput");
+        const canvasThree = document.getElementById("canvasThree");
+
+        let gameData = null, currentSceneId = 0, currentStateId = 0, history = [], textureLoader;
+        let src, cap, qrDetector, camMatrix, distCoeffs, rvec, tvec, rotMatr, objectPoints;
+        let renderer, scene, camera, arGroup;
+
+        // --- NEW: TIMER LOGIC ---
+        let timerInterval;
+        let timeLeft = 15; // Default time in seconds
+
+        function startTimer(seconds) {
+            clearInterval(timerInterval);
+            timeLeft = seconds;
+            timerElement.style.display = 'block';
+            timerElement.classList.remove('urgent');
+            updateTimerDisplay();
+
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                updateTimerDisplay();
+                
+                if (timeLeft <= 5) {
+                    timerElement.classList.add('urgent'); // Flash red when 5 seconds left
+                }
+
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    handleTimeOut();
+                }
+            }, 1000);
+        }
+
+        function stopTimer() {
+            clearInterval(timerInterval);
+            timerElement.style.display = 'none';
+            timerElement.classList.remove('urgent');
+        }
+
+        function updateTimerDisplay() {
+            let m = Math.floor(timeLeft / 60).toString().padStart(2, '0');
+            let s = (timeLeft % 60).toString().padStart(2, '0');
+            timerElement.innerText = `${m}:${s}`;
+        }
+
+        function handleTimeOut() {
+            // Default penalty: Alert the player and restart the scene
+            alert("TIME'S UP! You took too long to decide.");
+            history = [];
+            stopTimer();
+            loadScene(0); // Restarts the game, you can change this to a specific "Game Over" state!
+        }
+        // -------------------------
+
+        // --- GAME LOGIC ---
+        async function loadGameData() {
+            try {
+                const response = await fetch('data.json');
+                gameData = await response.json();
+                startCamera();
+            } catch (e) { status.innerText = "Error loading data.json"; }
+        }
+
+        function loadScene(sceneId, isBack = false) {
+            if (!gameData) return;
+            currentSceneId = sceneId;
+            const sceneData = gameData.scenes.find(s => s.id == sceneId);
+            if (!sceneData) return;
+
+            while(arGroup.children.length > 0) {
+                const obj = arGroup.children[0];
+                if(obj.material.map) obj.material.map.dispose();
+                obj.material.dispose();
+                obj.geometry.dispose();
+                arGroup.remove(obj);
+            }
+
+            const planeGeo = new THREE.PlaneGeometry(1, 1);
+            sceneData.layers.forEach(layer => {
+                const texture = textureLoader.load(layer.image);
+                texture.magFilter = THREE.NearestFilter;
+                texture.minFilter = THREE.NearestFilter;
+                const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide });
+                const mesh = new THREE.Mesh(planeGeo, material);
+                
+                // EXACT ROTATION FROM YOUR PERFECT CODE
+                mesh.rotation.x = Math.PI / 2;
+                mesh.rotation.z = Math.PI;
+                
+                // Set position from JSON
+                mesh.position.set(layer.position[0], layer.position[1], layer.position[2]);
+                arGroup.add(mesh);
+            });
+
+            if(!isBack) loadState(0);
+        }
+
+        function loadState(stateId, isBack = false) {
+            const sceneData = gameData.scenes.find(s => s.id == currentSceneId);
+            const stateData = sceneData.states.find(s => s.id == stateId);
+            
+            if (stateData.next_scene !== undefined) {
+                if(!isBack) history.push({scene: currentSceneId, state: currentStateId});
+                loadScene(parseInt(stateData.next_scene), isBack);
+                return;
+            }
+            
+            if(!isBack && (currentSceneId !== 0 || stateId !== 0)) history.push({scene: currentSceneId, state: currentStateId});
+            currentStateId = stateId;
+            document.getElementById('dialogue-ui').style.display = 'block';
+            document.getElementById('back-arrow').style.display = history.length > 0 ? 'inline-block' : 'none';
+            
+            const fullPrompt = stateData.prompt;
+            const dialogText = document.getElementById('dialogue-text');
+            
+            if (fullPrompt.length > 160) {
+                dialogText.innerHTML = fullPrompt.substring(0, 160) + "... <span class='read-more'>▼</span>";
+                dialogText.querySelector('.read-more').onclick = () => { dialogText.innerHTML = fullPrompt; };
+            } else { dialogText.innerText = fullPrompt; }
+            
+            const grid = document.getElementById('options-grid');
+            grid.innerHTML = '';
+            
+            if (stateData.choices) {
+                // START TIMER for choices! (15 seconds)
+                startTimer(15); 
+                
+                stateData.choices.forEach(choice => {
+                    const btn = document.createElement('button');
+                    btn.className = 'dialogue-btn';
+                    btn.innerText = choice.text;
+                    btn.onclick = () => {
+                        stopTimer(); // Stop timer when a choice is made
+                        loadState(choice.next_state);
+                    };
+                    grid.appendChild(btn);
+                });
+            } else {
+                // No choices = end of interaction, so we stop the timer
+                stopTimer();
+                
+                const btn = document.createElement('button');
+                btn.className = 'dialogue-btn';
+                btn.innerText = "Recommencer";
+                btn.onclick = () => { history = []; loadScene(0); };
+                grid.appendChild(btn);
+            }
+        }
+
+        document.getElementById('back-arrow').onclick = () => {
+            if(history.length > 0) {
+                stopTimer(); // Reset timer on back
+                const prev = history.pop();
+                if(prev.scene !== currentSceneId) loadScene(prev.scene, true);
+                loadState(prev.state, true);
+            }
+        };
+
+        function fitToScreen() {
+            const videoW = video.videoWidth;
+            const videoH = video.videoHeight;
+            if (!videoW) return;
+            const scale = Math.max(window.innerWidth / videoW, window.innerHeight / videoH);
+            [canvasOutput, canvasThree].forEach(c => {
+                c.style.width = (videoW * scale) + "px";
+                c.style.height = (videoH * scale) + "px";
+            });
+        }
+
+        function startCamera() {
+            navigator.mediaDevices.getUserMedia({
+                video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }
+            }).then(stream => {
+                video.srcObject = stream;
+                video.onloadedmetadata = () => {
+                    video.play();
+                    const w = video.videoWidth, h = video.videoHeight;
+                    video.width = w; video.height = h;
+                    canvasOutput.width = w; canvasOutput.height = h;
+                    canvasThree.width = w; canvasThree.height = h;
+                    fitToScreen();
+                    checkOpenCV();
+                };
+            });
+        }
+
+        function checkOpenCV() {
+            if (typeof cv !== "undefined" && cv.Mat) {
+                initThree();
+                initCV();
+                requestAnimationFrame(processFrame);
+            } else { setTimeout(checkOpenCV, 100); }
+        }
+
+        function initThree() {
+            renderer = new THREE.WebGLRenderer({ canvas: canvasThree, alpha: true, antialias: true });
+            renderer.setSize(video.width, video.height, false);
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(45, video.width / video.height, 0.1, 1000);
+            arGroup = new THREE.Group();
+            arGroup.visible = false;
+            arGroup.matrixAutoUpdate = false;
+            scene.add(arGroup);
+            textureLoader = new THREE.TextureLoader();
+            loadScene(0);
+        }
+
+        function initCV() {
+            src = new cv.Mat(video.height, video.width, cv.CV_8UC4);
+            cap = new cv.VideoCapture(video);
+            qrDetector = new cv.QRCodeDetector();
+            const f = Math.max(video.width, video.height);
+            camMatrix = cv.matFromArray(3, 3, cv.CV_64FC1, [f, 0, video.width / 2, 0, f, video.height / 2, 0, 0, 1]);
+            distCoeffs = new cv.Mat.zeros(5, 1, cv.CV_64FC1);
+            objectPoints = cv.matFromArray(4, 3, cv.CV_64FC1, [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+            rvec = new cv.Mat(); tvec = new cv.Mat(); rotMatr = new cv.Mat(3, 3, cv.CV_64FC1);
+            camera.projectionMatrix.set((2 * f) / video.width, 0, 0, 0, 0, (2 * f) / video.height, 0, 0, 0, 0, -1.002, -0.2, 0, 0, -1, 0);
+        }
+
+        function processFrame() {
+            cap.read(src);
+            cv.imshow("canvasOutput", src);
+            let points = new cv.Mat();
+            if (qrDetector.detect(src, points)) {
+                let imgPts = cv.matFromArray(4, 1, cv.CV_32FC2, [
+                    points.data32F[0], points.data32F[1], points.data32F[2], points.data32F[3],
+                    points.data32F[4], points.data32F[5], points.data32F[6], points.data32F[7]
+                ]);
+                if (cv.solvePnP(objectPoints, imgPts, camMatrix, distCoeffs, rvec, tvec)) {
+                    cv.Rodrigues(rvec, rotMatr);
+                    let r = rotMatr.data64F, t = tvec.data64F;
+                    const m = new THREE.Matrix4();
+                    // THE EXACT MATRIX CALCULATION THAT WORKS FOR YOUR SCREENSHOT
+                    m.set(
+                        r[0], r[1], r[2], t[0],
+                        -r[3], -r[4], -r[5], -t[1],
+                        -r[6], -r[7], -r[8], -t[2],
+                        0, 0, 0, 1
+                    );
+                    arGroup.matrix.copy(m);
+                    arGroup.visible = true;
+                    status.innerText = "QR DETECTED";
+                }
+                imgPts.delete();
+            } else {
+                arGroup.visible = false;
+                status.innerText = "SCANNING...";
+            }
+            renderer.render(scene, camera);
+            points.delete();
+            requestAnimationFrame(processFrame);
+        }
+
+        window.addEventListener('resize', fitToScreen);
+        loadGameData();
+    </script>
+</body>
+</html>

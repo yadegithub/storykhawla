@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+       
+    <meta charset="utf-8" />
+       
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <title>3D Pop-up AR Layers</title>
+       
+    <script src="https://docs.opencv.org/4.10.0/opencv.js" type="text/javascript"></script>
+       
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+        <style>
+        /* --- CORE AR STYLES --- */
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+            font-family: sans-serif;
+        }
+
+        #container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        canvas {
+            position: absolute;
+        }
+
+        #status {
+            position: fixed;
+            top: 20px;
+            width: 100%;
+            text-align: center;
+            color: #00ff00;
+            z-index: 10;
+            font-weight: bold;
+            text-shadow: 0px 0px 5px black;
+        }
+
+        #canvasThree {
+            pointer-events: none;
+        }
+
+        /* --- DIALOGUE UI STYLES --- */
+        #dialogue-ui {
+            position: fixed;
+            bottom: 5%;
+            left: 5%;
+            width: 90%;
+            max-width: 800px;
+            margin: 0 auto;
+            right: 0;
+            z-index: 100;
+            font-family: 'Trebuchet MS', sans-serif;
+            pointer-events: auto;
+            display: none;
+        }
+
+        /* Flash / Back Arrow Style */
+        #back-arrow {
+            color: #d8db93;
+            font-size: 1.8rem;
+            cursor: pointer;
+            display: inline-block;
+            margin-bottom: 10px;
+            transition: transform 0.2s;
+            text-shadow: 2px 2px 4px #000;
+            background: none;
+            border: none;
+            padding: 0;
+        }
+
+        #back-arrow:hover {
+            transform: scale(1.2);
+        }
+
+        #dialogue-text {
+            color: #d8db93;
+            font-size: 1.2rem;
+            margin-bottom: 15px;
+            text-shadow: 2px 2px 4px #000;
+            margin-left: 10px;
+            line-height: 1.4;
+        }
+
+        /* Read More Link */
+        .read-more {
+            color: #fff;
+            text-decoration: underline;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 0.9rem;
+            margin-left: 8px;
+        }
+
+        .options-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+
+        .dialogue-btn {
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 8px;
+            color: white;
+            padding: 12px 20px;
+            font-size: 1rem;
+            cursor: pointer;
+            text-align: center;
+            transition: all 0.2s ease-in-out;
+            backdrop-filter: blur(2px);
+        }
+
+        .dialogue-btn:hover {
+            border-color: white;
+            background: rgba(255, 255, 255, 0.15);
+        }
+
+        @media (max-width: 500px) {
+            .options-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+        <div id="status">Starting Camera...</div>
+       
+        <div id="container">
+                <video id="videoInput" autoplay playsinline muted style="display:none"></video>
+                <canvas id="canvasOutput"></canvas>
+                <canvas id="canvasThree"></canvas>
+            </div>
+
+        <div id="dialogue-ui">
+                <button id="back-arrow" title="Go back">←</button>
+                <div id="dialogue-text"></div>
+                <div class="options-grid" id="options-grid"></div>
+            </div>
+
+       
+    <script>
+        // --- GAME DATA ---
+        const gameData = {
+            "scenes": [
+                {
+                    "id": 0,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/BACKGROUND1.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "PASSENGERS", "image": "images/PASSENGERS.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "WALLET", "image": "images/WALLET + PERSON.png", "position": [0.5, 1.0, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "You had a daunting day in college. After finishing your classes, you headed directly to the subway to return home. The subway was crowded and noisy. To feel less stressed, you put on your headphones and fell asleep. You woke up just as the train was approaching your stop. When you stood up, a red wallet fell next to your feet.",
+                            "choices": [
+                                { "text": "Ignore the wallet and leave the train", "next_state": 1 },
+                                { "text": "Pick up the wallet and examine it", "next_state": 2 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "1", "choices": [] },
+                        { "id": 2, "prompt": "Transition...", "next_scene": "2", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 1,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/background7.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "PERSONE", "image": "images/persone7.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "You put the long day behind you. The next morning, you see a missing poster for a red wallet at the subway station, offering a reward. You feel a pang of regret, but the moment has passed.",
+                            "choices": []
+                        }
+                    ]
+                },
+                {
+                    "id": 2,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/BACKGROUND2.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "PERSON", "image": "images/PERSON2.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "You pick up the red wallet. The leather is vintage and worn. Inside, you find several keys, some money, and an old photograph. You hold the wallet, examining its contents.",
+                            "choices": [
+                                { "text": "Leave the wallet on the seat", "next_state": 1 },
+                                { "text": "Take the wallet home with you", "next_state": 2 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "1", "choices": [] },
+                        { "id": 2, "prompt": "Transition...", "next_scene": "3", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 3,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/BACKGROUND3.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "PERSON", "image": "images/PERSON3.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "At home, you examine the contents more carefully: an ID for a lady named 'Sarah,' an old photograph, a set of keys, and a slip of paper with a phone number.",
+                            "choices": [
+                                { "text": "Take it to the police station tomorrow", "next_state": 1 },
+                                { "text": "Call the phone number now", "next_state": 2 },
+                                { "text": "Post about the found wallet online", "next_state": 3 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "4", "choices": [] },
+                        { "id": 2, "prompt": "Transition...", "next_scene": "5", "choices": [] },
+                        { "id": 3, "prompt": "Transition...", "next_scene": "6", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 4,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/background6.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "PERSON", "image": "images/persone6.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "The officer at the station is polite but busy. You fill out a form, hand over the wallet, and leave. It feels like the right thing to do, but you are left wondering if it will ever find its owner.",
+                            "choices": [
+                                { "text": "Continue", "next_state": 1 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "10", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 5,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/background5.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "PERSON", "image": "images/persone5.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "You dial the number. It rings several times before a man's voice answers, 'Hello?'",
+                            "choices": [
+                                { "text": "'Hello, I found a red leather wallet...'", "next_state": 1 },
+                                { "text": "'Hi, sorry to bother you, but...'", "next_state": 1 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "7", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 6,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/background4.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "PC", "image": "images/pc4.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "You take a clear picture of the wallet (but not the ID) and post it on a local community board.",
+                            "choices": [
+                                { "text": "Check private messages", "next_state": 1 },
+                                { "text": "Check the comments", "next_state": 2 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "8", "choices": [] },
+                        { "id": 2, "prompt": "Transition...", "next_scene": "9", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 7,
+                    "layers": [
+                        { "name": "PERSON", "image": "images/persone5.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "'Oh! Thank you for calling!' the man says, sounding relieved. 'That's my mother Sarah's wallet. She was devastated to lose it. Could we possibly meet to get it?'",
+                            "choices": [
+                                { "text": "Agree to meet up", "next_state": 1 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "10", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 8,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/BACKGROUND1.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "A new message appears: 'That's my neighbor Sarah's wallet! She has been panicking all day. I have sent her your way. Thank you for your kindness!'",
+                            "choices": [
+                                { "text": "Arrange a meeting", "next_state": 1 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "10", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 9,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/background9.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "PERSON", "image": "images/pc9.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "The top comment reads: 'I know her! That is my neighbor from Oak Street. I have sent her the link to your post. Thank you for being so honest!'",
+                            "choices": [
+                                { "text": "Arrange a meeting", "next_state": 1 }
+                            ]
+                        },
+                        { "id": 1, "prompt": "Transition...", "next_scene": "10", "choices": [] }
+                    ]
+                },
+                {
+                    "id": 10,
+                    "layers": [
+                        { "name": "BACKGROUND", "image": "images/background10.png", "position": [0.5, 0.0, -0.5], "rotation": [1.5708, 0, 3.1416] },
+                        { "name": "SARAH", "image": "images/persone10.png", "position": [0.5, 0.5, -0.5], "rotation": [1.5708, 0, 3.1416] }
+                    ],
+                    "states": [
+                        {
+                            "id": 0,
+                            "prompt": "The following evening, you meet Madame Sarah at a small café near the station. Her eyes are warm with gratitude as you hand her the wallet. 'It's not the money,' she explains, her voice soft. 'This is my favorite wallet; it was a gift from my mother. Thank you for restoring my faith in people.' She insists on giving you the reward money, and you part ways with a genuine smile. Your daunting day in college feels far away, replaced by the quiet satisfaction of a simple, good deed.",
+                            "choices": []
+                        }
+                    ]
+                }
+            ]
+        };
+
+        // --- GAME LOGIC ---
+        let currentSceneId = 0;
+        let currentStateId = 0;
+        let textureLoader;
+        let history = []; // Keep track of steps to go back
+
+        function loadScene(sceneId, isBack = false) {
+            currentSceneId = sceneId;
+            const sceneData = gameData.scenes.find(s => s.id == sceneId);
+
+            if (!sceneData) return;
+
+            // Clear AR Group
+            while (arGroup.children.length > 0) {
+                const obj = arGroup.children[0];
+                if (obj.material.map) obj.material.map.dispose();
+                obj.material.dispose();
+                obj.geometry.dispose();
+                arGroup.remove(obj);
+            }
+
+            const planeGeo = new THREE.PlaneGeometry(1, 1);
+            sceneData.layers.forEach(layer => {
+                const texture = textureLoader.load(layer.image + "?v=" + Date.now());
+                texture.magFilter = THREE.NearestFilter;
+                texture.minFilter = THREE.NearestFilter;
+                const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide });
+                const mesh = new THREE.Mesh(planeGeo, material);
+                mesh.position.set(...layer.position);
+                mesh.rotation.set(...layer.rotation);
+                arGroup.add(mesh);
+            });
+
+            // If we are moving forward, we reset to state 0 of the new scene
+            if (!isBack) loadState(0);
+        }
+
+        function loadState(stateId, isBack = false) {
+            const sceneData = gameData.scenes.find(s => s.id == currentSceneId);
+            const stateData = sceneData.states.find(s => s.id == stateId);
+
+            // Handle transitions
+            if (stateData.next_scene !== undefined) {
+                if (!isBack) history.push({ scene: currentSceneId, state: currentStateId });
+                loadScene(parseInt(stateData.next_scene), isBack);
+                return;
+            }
+
+            // Update internal state tracker
+            if (!isBack && (currentSceneId !== 0 || stateId !== 0)) {
+                history.push({ scene: currentSceneId, state: currentStateId });
+            }
+            currentStateId = stateId;
+
+            const uiContainer = document.getElementById('dialogue-ui');
+            const dialogText = document.getElementById('dialogue-text');
+            const optionsGrid = document.getElementById('options-grid');
+            const backArrow = document.getElementById('back-arrow');
+
+            uiContainer.style.display = 'block';
+
+            // Show/Hide Back Arrow
+            backArrow.style.display = history.length > 0 ? 'inline-block' : 'none';
+
+            // --- READ MORE LOGIC ---
+            const fullPrompt = stateData.prompt;
+            const charLimit = 160;
+
+            if (fullPrompt.length > charLimit) {
+                dialogText.innerHTML = fullPrompt.substring(0, charLimit) + "... <span class='read-more'>Lire plus</span>";
+                dialogText.querySelector('.read-more').onclick = () => {
+                    dialogText.innerHTML = fullPrompt;
+                };
+            } else {
+                dialogText.innerText = fullPrompt;
+            }
+
+            optionsGrid.innerHTML = '';
+            if (stateData.choices && stateData.choices.length > 0) {
+                stateData.choices.forEach(choice => {
+                    const btn = document.createElement('button');
+                    btn.className = 'dialogue-btn';
+                    btn.innerText = choice.text;
+                    btn.onclick = () => loadState(choice.next_state);
+                    optionsGrid.appendChild(btn);
+                });
+            } else {
+                const btn = document.createElement('button');
+                btn.className = 'dialogue-btn';
+                btn.innerText = "Recommencer l'histoire";
+                btn.onclick = () => { history = []; loadScene(0); };
+                optionsGrid.appendChild(btn);
+            }
+        }
+
+        // --- BACK BUTTON ACTION ---
+        document.getElementById('back-arrow').onclick = () => {
+            if (history.length > 0) {
+                const prev = history.pop();
+                if (prev.scene !== currentSceneId) {
+                    loadScene(prev.scene, true); // Don't trigger auto-loadState(0)
+                }
+                loadState(prev.state, true);
+            }
+        };
+
+        // --- AR & CAMERA LOGIC ---
+        const video = document.getElementById("videoInput");
+        const status = document.getElementById("status");
+        const canvasOutput = document.getElementById("canvasOutput");
+        const canvasThree = document.getElementById("canvasThree");
+
+        let src, cap, qrDetector, camMatrix, distCoeffs, rvec, tvec, rotMatr, objectPoints;
+        let renderer, scene, camera, arGroup;
+        let isCVReady = false;
+
+        function fitToScreen() {
+            if (!video.videoWidth) return;
+            const scale = Math.max(window.innerWidth / video.videoWidth, window.innerHeight / video.videoHeight);
+            [canvasOutput, canvasThree].forEach(canvas => {
+                canvas.style.width = (video.videoWidth * scale) + "px";
+                canvas.style.height = (video.videoHeight * scale) + "px";
+            });
+        }
+
+        window.addEventListener('resize', fitToScreen);
+
+        navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }
+        }).then(stream => {
+            video.srcObject = stream;
+            video.onloadedmetadata = () => {
+                video.play();
+                const checkDim = setInterval(() => {
+                    if (video.videoWidth > 0) {
+                        clearInterval(checkDim);
+                        video.width = video.videoWidth;
+                        video.height = video.videoHeight;
+                        canvasOutput.width = video.videoWidth;
+                        canvasOutput.height = video.videoHeight;
+                        canvasThree.width = video.videoWidth;
+                        canvasThree.height = video.videoHeight;
+                        fitToScreen();
+                        checkOpenCV();
+                    }
+                }, 100);
+            };
+        });
+
+        function checkOpenCV() {
+            if (typeof cv !== "undefined" && cv.Mat) {
+                initThree();
+                initCV();
+                isCVReady = true;
+                requestAnimationFrame(processFrame);
+            } else { setTimeout(checkOpenCV, 100); }
+        }
+
+        function initThree() {
+            renderer = new THREE.WebGLRenderer({ canvas: canvasThree, alpha: true, antialias: true });
+            renderer.setSize(video.width, video.height, false);
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(45, video.width / video.height, 0.1, 1000);
+            arGroup = new THREE.Group();
+            arGroup.visible = false;
+            arGroup.matrixAutoUpdate = false;
+            scene.add(arGroup);
+            textureLoader = new THREE.TextureLoader();
+            loadScene(0);
+        }
+
+        function initCV() {
+            src = new cv.Mat(video.height, video.width, cv.CV_8UC4);
+            cap = new cv.VideoCapture(video);
+            qrDetector = new cv.QRCodeDetector();
+            const f = Math.max(video.width, video.height);
+            camMatrix = cv.matFromArray(3, 3, cv.CV_64FC1, [f, 0, video.width / 2, 0, f, video.height / 2, 0, 0, 1]);
+            distCoeffs = new cv.Mat.zeros(5, 1, cv.CV_64FC1);
+            objectPoints = cv.matFromArray(4, 3, cv.CV_64FC1, [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+            rvec = new cv.Mat(); tvec = new cv.Mat(); rotMatr = new cv.Mat(3, 3, cv.CV_64FC1);
+            camera.projectionMatrix.set((2 * f) / video.width, 0, 0, 0, 0, (2 * f) / video.height, 0, 0, 0, 0, -1.002, -0.2, 0, 0, -1, 0);
+        }
+
+        function processFrame() {
+            if (!isCVReady) return;
+            cap.read(src);
+            cv.imshow("canvasOutput", src);
+            let points = new cv.Mat();
+            if (qrDetector.detect(src, points)) {
+                let imgPts = cv.matFromArray(4, 1, cv.CV_32FC2, [
+                    points.data32F[0], points.data32F[1], points.data32F[2], points.data32F[3],
+                    points.data32F[4], points.data32F[5], points.data32F[6], points.data32F[7]
+                ]);
+                if (cv.solvePnP(objectPoints, imgPts, camMatrix, distCoeffs, rvec, tvec)) {
+                    cv.Rodrigues(rvec, rotMatr);
+                    let r = rotMatr.data64F, t = tvec.data64F;
+                    arGroup.matrix.set(
+                        r[0], r[1], r[2], t[0],
+                        -r[3], -r[4], -r[5], -t[1],
+                        -r[6], -r[7], -r[8], -t[2],
+                        0, 0, 0, 1
+                    );
+                    arGroup.visible = true;
+                    status.style.display = "none";
+                }
+                imgPts.delete();
+            } else {
+                arGroup.visible = false;
+                status.style.display = "block";
+                status.innerText = "Scan en cours...";
+            }
+            renderer.render(scene, camera);
+            points.delete();
+            requestAnimationFrame(processFrame);
+        }
+    </script>
+</body>
+
+</html>
